@@ -1,117 +1,210 @@
-# ETL Verdejar: Da API ao PostgreSQL
+# ETL Verdejar
 
-Pipeline de Engenharia de Dados desenvolvido para o Desafio Final do Bootcamp (AI-Driven Data Engineering). O sistema extrai registros de clientes e pedidos de uma API HTTP local e o catálogo de produtos de um arquivo CSV, aplica regras de qualidade e deduplicação, executa a carga idempotente em banco relacional e valida a integridade por meio de reconciliação matemática e testes automatizados.
+O projeto implementa um pipeline ETL em Python para extrair clientes e pedidos de uma API HTTP local, ler produtos de um arquivo CSV, aplicar transformacoes conforme o contrato de dados, carregar os registros no PostgreSQL e validar a integridade da carga.
 
----
+## 1. Visao Geral e Arquitetura de Pastas
 
-## 1. Arquitetura e Organização do Repositório
+```text
+api/       servidor HTTP local da Verdejar
+data/raw/  arquivos JSON brutos gerados pela extracao
+database/  schema PostgreSQL e consultas de validacao
+scripts/   geracao da massa de dados
+src/       extracao, transformacao, carga e orquestracao
+tests/     testes unitarios e testes de reconciliacao
+```
 
-Em conformidade com boas práticas de engenharia de software (separação de responsabilidades e isolamento entre código-fonte, infraestrutura e dados), a estrutura de diretórios sugerida no documento base foi adaptada da seguinte forma:
+A separacao por responsabilidade reduz acoplamento:
 
-* `api/`: Isola o servidor HTTP local (`api_verdejar.py`) que simula o sistema legado da Verdejar, separando o serviço de origem da lógica do pipeline.
-* `data/`: Armazena e versiona os insumos fornecidos (`clientes.json`, `pedidos.json`, `produtos.csv`). Somente a subpasta `data/raw/`, usada para dados brutos extraídos da API pelo ETL, é ignorada pelo Git.
-* `database/`: Centraliza os scripts DDL (`schema.sql` e `schema_sqlite.sql`) e as consultas SQL de validação (`consultas_validacao.sql`).
-* `scripts/`: Agrupa utilitários auxiliares que não fazem parte da execução recorrente do pipeline, como o gerador de dados sintéticos (`gerar_dados.py`).
-* `src/`: Contém exclusivamente os módulos do pipeline ETL (`extracao.py`, `transformacao.py`, `carga.py` e o orquestrador `main.py`).
-* `tests/`: Suíte de testes unitários e de reconciliação executados com `pytest`.
-* `CONTRATO_DE_DADOS.md` e `COMO_USEI_IA.md`: Mantidos na raiz do repositório para facilitar o acesso direto durante a revisão.
+- `api/` representa o sistema legado de origem e fica isolado do processamento.
+- `data/raw/` guarda os dados extraidos sem alterar os insumos fornecidos.
+- `database/` concentra o DDL e as consultas analiticas.
+- `scripts/` contem utilitarios independentes da execucao recorrente do ETL.
+- `src/` separa extracao, transformacao, carga e reconcilacao.
+- `tests/` permite validar cada parte com `pytest`, usando dados em memoria ou arquivos locais.
+- `CONTRATO_DE_DADOS.md` documenta o esquema, os tipos e as regras A1 a A6.
+- `COMO_USEI_IA.md` registra o uso de ferramentas de IA, as decisoes revisadas e os retrabalhos realizados.
 
----
+## 2. Banco de Dados e Configuracao
 
-## 2. Banco de Dados e Configuração do Ambiente
+- Caminho B: PostgreSQL 16 em Docker Desktop.
+- Conexao Python: biblioteca `psycopg`.
+- Configuracao local: arquivo `.env` criado a partir de `.env.example`.
+- Estrutura do banco: `database/schema.sql`.
 
-* **Caminho escolhido:** Caminho B — PostgreSQL via Docker, executado localmente
-* **Biblioteca de conexão:** `psycopg` (v3)
-* **Gestão de credenciais:** As credenciais de acesso ao banco são carregadas via variáveis de ambiente (arquivo `.env` baseado no `.env_example`), evitando exposição da senha no repositório.
-
-Crie o arquivo `.env` a partir do modelo `.env_example` e ajuste os valores conforme o ambiente local:
+Exemplo de variaveis sem conter credenciais reais:
 
 ```dotenv
 API_BASE_URL=http://127.0.0.1:8000
-
 DB_HOST=127.0.0.1
-DB_PORT=5432
+DB_PORT=<porta-publicada>
 DB_NAME=verdejar
-DB_USER=postgres
-DB_PASSWORD=defina_sua_senha
+DB_USER=<usuario>
+DB_PASSWORD=<senha>
 ```
 
-Neste cenário, o Docker publica o PostgreSQL na porta `5432` do computador local. Para executar o ETL fora do Docker, use `DB_HOST=127.0.0.1`. Não registre a senha real no `.env_example`; mantenha-a somente no `.env`, que está protegido pelo `.gitignore`.
+Subir o PostgreSQL 16:
 
-### Como preparar o ambiente e subir o banco
-
-1. **Criar ambiente virtual e instalar dependências:**
-   ```bash
-   python3 -m venv .venv
-   source .venv/bin/activate
-   pip install -r requirements.txt
-   ```
-
-2. **Subir o PostgreSQL localmente com Docker:**
-   ```powershell
-   docker run --name verdejar-pg `
-     -e POSTGRES_DB=verdejar `
-     -e POSTGRES_USER=postgres `
-     -e POSTGRES_PASSWORD=verdejar_secret `
-     -p 5432:5432 `
-     -d postgres:16
-   ```
-
-   Caso o contêiner já exista, apenas reinicie-o:
-
-   ```powershell
-   docker start verdejar-pg
-   ```
-
-3. **Aplicar o schema do banco:**
-
-   No PowerShell, na raiz do projeto:
-
-   ```powershell
-   Get-Content -Raw database/schema.sql | docker exec -i verdejar-pg psql -U postgres -d verdejar
-   ```
-
-   Confirme a criação das tabelas:
-
-   ```powershell
-   docker exec -it verdejar-pg psql -U postgres -d verdejar -c "\dt"
-   ```
-
-### Gerar os dados de entrada
-
-Os arquivos de entrada do projeto ficam em `data/`. Para gerar a massa diretamente nessa
-pasta sem alterar o destino padrão do script:
-
-```bash
-python scripts/gerar_dados.py --saida data
+```powershell
+docker run --name verdejar-pg `
+  -e POSTGRES_DB=verdejar `
+  -e POSTGRES_USER=<usuario> `
+  -e POSTGRES_PASSWORD=<senha> `
+  -p <porta-local>:5432 `
+  -d postgres:16
 ```
 
-O padrão original da API é `dados/`. Para servi-los a partir da pasta `data/` do projeto:
+Aplicar o schema:
 
-```bash
+```powershell
+Get-Content -Raw database/schema.sql | docker exec -i verdejar-pg psql -U <usuario> -d verdejar
+```
+
+## 3. Como Executar
+
+Na raiz do projeto:
+
+1. Criar e ativar o ambiente virtual:
+
+```powershell
+python -m venv .venv
+.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+```
+
+2. Criar o arquivo `.env` a partir de `.env.example` e configurar o acesso ao banco.
+
+3. Iniciar o banco PostgreSQL em Docker Desktop.
+
+4. Iniciar a API local:
+
+```powershell
 python api/api_verdejar.py --dados data
 ```
 
-### Executar a extração
-
-Com a API em execução, abra outro terminal na raiz do projeto e execute:
+5. Executar o ETL em outro terminal:
 
 ```powershell
 python -m src.main
 ```
 
-### Evidência da extração
+6. Executar os testes:
 
-```text
-Clientes: 1000 (5 páginas)
-Pedidos: 5100 (26 páginas)
-Produtos CSV: 12 registros
+```powershell
+python -m pytest -q
 ```
 
-### Transformação dos dados
+## 4. Estrategia de Idempotencia e Reconciliacao
 
-As funções em `src/transformacao.py` recebem dados em memória, não acessam rede ou banco e preservam as entradas. `transformar_clientes` normaliza e-mails e estados. `transformar_pedidos` converte datas e valores e remove duplicatas, mantendo a primeira ocorrência. `deduplicar_pedidos` também pode ser chamada isoladamente para obter os pedidos únicos e o número de descartes.
+A carga elimina os dados existentes na ordem inversa das dependencias:
 
-`processar_itens_e_divergencia` adiciona `pedido_id` e `linha` sequencial aos itens, calcula `valor_itens` arredondado a duas casas e define `divergente` quando a diferença em relação a `valor_total` é maior que `0.01`.
+```text
+itens_pedido -> pedidos -> clientes -> produtos
+```
 
-Os contadores de transformação são `emails_nulos`, `estados_padronizados`, `datas_convertidas`, `valores_convertidos` e `repetidos_descartados`. Esses passos ainda não estão conectados ao `src/main.py`.
+Depois insere os novos registros na ordem direta:
+
+```text
+produtos -> clientes -> pedidos -> itens_pedido
+```
+
+Exclusoes e insercoes ocorrem em uma unica transacao. Falha em qualquer operacao desfaz o lote; uma execucao completa substitui integralmente o conteudo anterior.
+
+A reconciliacao compara no PostgreSQL:
+
+- quantidade de pedidos da origem e da tabela `pedidos`;
+- soma de `valor_itens` da origem e da tabela `pedidos`.
+
+A carga falha quando as contagens divergem ou a diferenca absoluta das somas supera `0.01`.
+
+## 5. Evidencias de Validacao
+
+### Execucao 1 do ETL
+
+```text
+extracao: clientes paginas=5 registros=1000
+extracao: pedidos paginas=26 registros_brutos=5100
+transformacao: pedidos_unicos=5000 repetidos_descartados=100
+transformacao: emails_nulos=81 estados_padronizados=151 datas_convertidas=1037 valores_convertidos=1255
+carga: clientes=1000 produtos=12 pedidos=5000 itens=12455
+reconciliacao: soma_valor_itens_origem=311228.75 soma_valor_itens_destino=311228.75 diferenca=0.00
+divergentes: 238 pedidos com valor_total diferente da soma dos itens
+```
+
+### Execucao 2 do ETL
+
+```text
+extracao: clientes paginas=5 registros=1000
+extracao: pedidos paginas=26 registros_brutos=5100
+transformacao: pedidos_unicos=5000 repetidos_descartados=100
+transformacao: emails_nulos=81 estados_padronizados=151 datas_convertidas=1037 valores_convertidos=1255
+carga: clientes=1000 produtos=12 pedidos=5000 itens=12455
+reconciliacao: soma_valor_itens_origem=311228.75 soma_valor_itens_destino=311228.75 diferenca=0.00
+divergentes: 238 pedidos com valor_total diferente da soma dos itens
+```
+
+As duas execucoes consecutivas produziram os mesmos contadores, confirmando o comportamento idempotente.
+
+### Vendas por mes
+
+```text
+   mes   | qtd_pedidos | total_vendas
+---------+-------------+--------------
+ 2026-01 |         488 |     30355.02
+ 2026-02 |         536 |     33855.86
+ 2026-03 |         487 |     30617.70
+ 2026-04 |         521 |     31170.96
+ 2026-05 |         512 |     30777.02
+ 2026-06 |         523 |     31557.73
+ 2026-07 |         519 |     32685.17
+ 2026-08 |         458 |     29260.04
+ 2026-09 |         476 |     29909.71
+ 2026-10 |         480 |     31039.54
+(10 rows)
+```
+
+### Pedidos por estado
+
+```text
+ estado | qtd_pedidos
+--------+-------------
+ RS     |        1543
+ SC     |        1127
+ PR     |         974
+ SP     |         880
+ MG     |         476
+(5 rows)
+```
+
+### Pedidos divergentes
+
+```text
+  id  | cliente_id | data_pedido | valor_total | valor_itens | diferenca
+------+------------+-------------+-------------+-------------+-----------
+    1 |        303 | 2026-02-19  |      125.84 |      130.84 |     -5.00
+   51 |         23 | 2026-04-27  |       26.58 |       23.58 |      3.00
+   71 |        962 | 2026-05-27  |      144.35 |      134.35 |     10.00
+   81 |        198 | 2026-09-05  |       -1.84 |        3.16 |     -5.00
+ 106  |        973 | 2026-05-02  |       47.78 |       44.78 |      3.00
+(238 rows)
+```
+
+### Prova da soma mensal
+
+```text
+ total_mensal | total_pedidos | diferenca | soma_confere
+--------------+---------------+-----------+--------------
+    311228.75 |     311228.75 |      0.00 | t
+(1 row)
+```
+
+### Pytest
+
+```text
+...............                                                          [100%]
+15 passed in 0.45s
+```
+
+## 6. Stretch (Opcional): Relatorio de Qualidade
+
+Para fins de observabilidade e auditoria historica, o pipeline gera automaticamente o arquivo `relatorio_qualidade.csv` na raiz do projeto ao termino de cada execucao. O arquivo registra a data e hora (`data_hora`) e os contadores de qualidade tratados nas transformacoes (`emails_nulos`, `estados_padronizados`, `datas_convertidas`, `valores_convertidos`, `repetidos_descartados`, `pedidos_divergentes`). Execucoes subsequentes realizam append no historico, mantendo a rastreabilidade temporal dos dados processados.
+
