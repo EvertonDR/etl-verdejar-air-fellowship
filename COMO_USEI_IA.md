@@ -1,14 +1,26 @@
 # Como Usei IA — Registro de Delegação e Validação
 
-* **Ferramentas utilizadas:** Gemini (estruturação inicial) e Copilot SDK no VS Code (configuração e extração).
+* **Ferramentas utilizadas:** Gemini (estruturação inicial e formatação de textos) e Copilot SDK no VS Code (configuração, extração e apoio técnico pontual).
+
+---
+
+## Uso das ferramentas com escopo definido
+
+Usei as ferramentas de IA em tarefas específicas, com escopo definido por mim, e revisei as sugestões antes de aceitá-las.
+
+### Copilot SDK no VS Code
+Usei o Copilot como apoio técnico pontual em dúvidas e ajustes sobre testes, dependências e documentação. Eu defini o que precisava e revisei as orientações e alterações.
+
+### Gemini
+Usei o Gemini como apoio na revisão, organização e formatação dos documentos de texto do projeto, como o `README.md`, o `CONTRATO_DE_DADOS.md` e este registro, aplicando boas práticas para facilitar a leitura e o entendimento.
 
 ---
 
 ## Sugestões aceitas
 
-### Tutoria na Sprint 1: Consultas SQL analíticas e validação da prova de soma
-* **Papel da IA nesta sprint:** Tutora conceitual.
-* **O que foi pedido:** Solicitei tutoria técnica para modelar as consultas analíticas SQL no PostgreSQL para responder às análises de negócio da Verdejar (vendas agregadas por mês, volume de pedidos por estado e identificação de pedidos com divergência de valores) e para criar uma consulta de validação matemática que comprovasse que a soma dos meses bate exatamente com a soma geral da tabela.
+### Consultas SQL analíticas e validação da prova de soma
+* **Papel da IA nesta etapa:** Tutora (apoio conceitual e metodológico).
+* **O que foi pedido:** Solicitei apoio para modelar as consultas analíticas SQL no PostgreSQL para responder às análises de negócio da Verdejar (vendas agregadas por mês, volume de pedidos por estado e identificação de pedidos com divergência de valores) e para criar uma consulta de validação matemática que comprovasse que a soma dos meses bate exatamente com a soma geral da tabela.
 * **Trecho/Decisão aceita:**
   - Uso de `DATE_TRUNC('month', data_pedido)` combinado com `TO_CHAR(..., 'YYYY-MM')` para truncamento temporal e agrupamento cronológico mensal no PostgreSQL.
   - Estruturação da consulta de prova de soma utilizando *Common Table Expressions* (CTEs: `WITH vendas_mensais AS (...)`), permitindo confrontar em uma única tupla o somatório das vendas mensais contra o total geral da tabela e retornar a validação booleana (`soma_confere = t` e `diferenca = 0.00`).

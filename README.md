@@ -5,6 +5,7 @@ O projeto implementa um pipeline ETL em Python para extrair clientes e pedidos d
 ## 1. Visao Geral e Arquitetura de Pastas
 
 ```text
+.github/   pipeline de integracao continua (GitHub Actions)
 api/       servidor HTTP local da Verdejar
 data/raw/  arquivos JSON brutos gerados pela extracao
 database/  schema PostgreSQL e consultas de validacao
@@ -15,6 +16,7 @@ tests/     testes unitarios e testes de reconciliacao
 
 A separacao por responsabilidade reduz acoplamento:
 
+- `.github/` contem o workflow do GitHub Actions para integracao continua (CI).
 - `api/` representa o sistema legado de origem e fica isolado do processamento.
 - `data/raw/` guarda os dados extraidos sem alterar os insumos fornecidos.
 - `database/` concentra o DDL e as consultas analiticas.
@@ -47,8 +49,8 @@ Subir o PostgreSQL 16:
 ```powershell
 docker run --name verdejar-pg `
   -e POSTGRES_DB=verdejar `
-  -e POSTGRES_USER=<usuario> `
-  -e POSTGRES_PASSWORD=<senha> `
+  -e POSTGRES_USER=insira_seu_usuario `
+  -e POSTGRES_PASSWORD=insira_sua_senha `
   -p <porta-local>:5432 `
   -d postgres:16
 ```
@@ -56,8 +58,17 @@ docker run --name verdejar-pg `
 Aplicar o schema:
 
 ```powershell
-Get-Content -Raw database/schema.sql | docker exec -i verdejar-pg psql -U <usuario> -d verdejar
+Get-Content -Raw database/schema.sql | docker exec -i verdejar-pg psql -U insira_seu_usuario -d verdejar
 ```
+
+### Executar consultas de validacao pelo VS Code
+
+1. Instalar a extensao [PostgreSQL, da Microsoft](https://marketplace.visualstudio.com/items?itemName=ms-ossdata.vscode-pgsql) pelo Marketplace do VS Code.
+2. Abrir a visualizacao PostgreSQL (`Ctrl+Alt+D`), selecionar **Add New Connection** e informar os dados do arquivo `.env`: servidor `DB_HOST`, porta `DB_PORT`, banco `DB_NAME`, usuario `DB_USER` e senha `DB_PASSWORD`. Para a configuracao Docker acima, o banco e `verdejar`.
+3. Selecionar **Save & Connect**. Abrir `database/consultas_validacao.sql` e conectar o editor ao perfil criado usando o indicador de conexao no topo ou `Ctrl+Shift+C`.
+4. Executar a consulta selecionada com `Ctrl+Shift+E` ou `Shift+Enter`. Sem selecao, o comando executa todo o conteudo do arquivo. Os resultados aparecem no painel **PostgreSQL Query Results**.
+
+As consultas esperam que o schema tenha sido aplicado e que o ETL ja tenha carregado os dados.
 
 ## 3. Como Executar
 
@@ -92,6 +103,24 @@ python -m src.main
 ```powershell
 python -m pytest -q
 ```
+
+**Importante sobre os servicos e os testes:** mantenha o Docker Desktop e o container PostgreSQL em execucao durante o ETL e os testes. Inicie a API em outro terminal antes de executar `python -m src.main` e mantenha-a ativa ate o ETL terminar. Depois, a API pode ser encerrada, mas mantenha o PostgreSQL ativo ate concluir os testes.
+
+O teste de `tests/test_reconciliacao.py` consulta o PostgreSQL real; para executa-lo, aplique o schema e carregue os dados pelo ETL antes de rodar a suite completa. Os testes de `tests/test_carga.py` e `tests/test_transformacao.py` nao precisam de banco e podem ser executados separadamente:
+
+```powershell
+python -m pytest tests/test_carga.py tests/test_transformacao.py -q
+```
+
+### Integracao Continua (CI)
+
+O repositorio conta com um workflow automatizado em `.github/workflows/ci.yml` via GitHub Actions. A cada push ou pull request direcionado as branches principais, o pipeline:
+
+1. Provisiona um container de servico oficial do PostgreSQL 16;
+2. Aplica o DDL de `database/schema.sql`;
+3. Inicia a API local `api_verdejar.py` e aguarda sua prontidao via `/saude`;
+4. Executa a carga completa do ETL (`python -m src.main`);
+5. Executa a suite de 15 testes do `pytest` validando transformacoes, carga e reconciliacao.
 
 ## 4. Estrategia de Idempotencia e Reconciliacao
 
