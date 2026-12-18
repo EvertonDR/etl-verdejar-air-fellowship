@@ -11,6 +11,41 @@
 * **Pull Request (aberto):** [PR #1 — Pipeline ETL Verdejar, Testes, CI e Relatório de Qualidade](https://github.com/EvertonDR/etl-verdejar-air-fellowship/pull/1)
 * **URL direta:** `https://github.com/EvertonDR/etl-verdejar-air-fellowship/pull/1`
 
+### Descrição do PR e como validar
+
+O PR implementa o pipeline ETL completo (extração paginada, transformação com `Decimal`, carga idempotente e reconciliação), os testes automatizados e o relatório de qualidade. O registro de uso de IA está documentado em [`COMO_USEI_IA.md`](COMO_USEI_IA.md).
+
+**Como validar localmente (comandos e resultado esperado):**
+
+1. Subir a API local e o PostgreSQL (ver `README.md`), depois:
+
+   ```powershell
+   python api/api_verdejar.py --dados data
+   python -m src.main
+   ```
+
+   Resultado esperado (reconciliação com tolerância de centavo, mantendo `0.00`):
+
+   ```text
+   extracao: clientes paginas=5 registros=1000
+   extracao: pedidos paginas=26 registros_brutos=5100
+   transformacao: pedidos_unicos=5000 repetidos_descartados=100
+   transformacao: emails_nulos=81 estados_padronizados=151 datas_convertidas=1037 valores_convertidos=1255
+   carga: clientes=1000 produtos=12 pedidos=5000 itens=12455
+   reconciliacao: soma_valor_itens_origem=311228.75 soma_valor_itens_destino=311228.75 diferenca=0.00
+   divergentes: 238 pedidos com valor_total diferente da soma dos itens
+   ```
+
+2. Executar a suíte de testes:
+
+   ```powershell
+   python -m pytest -q
+   ```
+
+   Resultado esperado: `25 passed`.
+
+3. A CI em `.github/workflows/ci.yml` repete esse fluxo (schema + API + `python -m src.main` + `pytest`) no GitHub Actions.
+
 ---
 
 ## 2. Link Público do Vídeo da Defesa Oral
@@ -63,20 +98,20 @@ Usei o Gemini como apoio na revisão, organização e formatação dos documento
 
 ### Extração de dados
 * **Pedido:** Paginar a API, salvar os JSONs em `data/raw/` e ler o CSV, sem transformação ou acesso ao banco.
-* **Decisões:** O salvamento foi separado em `salvar_json_bruto` e pode ser desativado com `salvar_raw=False`. A leitura do CSV retorna os valores como texto, sem conversões ou validações extras.
-* **Validação:** Testei a gravação JSON, a criação de diretórios e a leitura do CSV; o Pylance não apontou erros.
+* **Decisões:** O salvamento foi separado em `salvar_json_bruto` e pode ser desativado com `salvar_raw=False`. A leitura do CSV retorna os valores como texto, sem conversões ou validações extras. A chamada `urllib.request.urlopen` recebeu `timeout=10` para não travar indefinidamente em falha de rede.
+* **Validação:** Subi a API local (`python api/api_verdejar.py --dados data`) e executei a extração até o fim: `extrair_rota_paginada("http://127.0.0.1:8000", "clientes")` retornou `(1000 registros, 5 páginas)` e `extrair_rota_paginada("http://127.0.0.1:8000", "pedidos")` retornou `(5100 registros, 26 páginas)`, gravando `data/raw/clientes.json` e `data/raw/pedidos.json`. `ler_produtos_csv("data/produtos.csv")` retornou 12 produtos.
 
 ### Orquestrador principal
-* **Implementação:** `src/main.py` extrai clientes e pedidos, lê os produtos do CSV e imprime as contagens. `src/__init__.py` marca `src` como pacote Python.
-* **Execução:** O pipeline deve ser iniciado na raiz do projeto com `python -m src.main`, mantendo as importações e os caminhos de dados consistentes.
-* **Escopo atual:** O orquestrador executa somente a extração e a leitura dos produtos; transformação e carga ainda não estão incluídas.
+* **Implementação:** `src/main.py` orquestra o fluxo completo: extrai clientes e pedidos da API, lê os produtos do CSV, aplica as transformações, monta as tuplas (com `Decimal`), carrega no PostgreSQL de forma idempotente e executa a reconciliação. `src/__init__.py` marca `src` como pacote Python.
+* **Execução:** O pipeline é iniciado na raiz do projeto com `python -m src.main`, mantendo as importações e os caminhos de dados consistentes.
+* **Validação:** Com a API e o PostgreSQL ativos, executei `python -m src.main` duas vezes consecutivas. As duas execuções imprimiram os mesmos contadores e a mesma reconciliação `soma_valor_itens_origem=311228.75 soma_valor_itens_destino=311228.75 diferenca=0.00`, confirmando o fluxo ponta a ponta e a idempotência.
 
 ### Transformação dos dados
 * **Pedido:** Criar funções puras que recebem dados em memória, limpam clientes e pedidos, processam seus itens e retornam resultados e contadores, sem acessar rede ou banco.
-* **Implementação:** `transformar_clientes` converte e-mails nulos ou vazios em `None` e padroniza estados. `transformar_pedidos` converte datas `DD/MM/AAAA` para ISO, valores com vírgula para `float` com duas casas e reutiliza `deduplicar_pedidos`, que mantém a primeira ocorrência de cada ID. `processar_itens_e_divergencia` acrescenta `pedido_id` e numera itens desde 1, calcula `valor_itens` e marca divergência quando a diferença para `valor_total` excede `0.01`. As funções retornam novos registros e não alteram as entradas.
+* **Implementação:** As armadilhas A1, A2 e A3 foram extraídas para funções próprias e testáveis: `normalizar_email` (A1), `normalizar_estado` (A2) e `converter_data_pedido` (A3). `transformar_clientes` valida os campos obrigatórios `nome` e `cidade` (falha o lote se vazios) e normaliza o estado para exatamente duas letras maiúsculas. `transformar_pedidos` valida o `status`, converte datas `DD/MM/AAAA` e `AAAA-MM-DD` para ISO, converte valores com vírgula para `Decimal` com duas casas e reutiliza `deduplicar_pedidos`. `transformar_produtos` valida `nome` e `categoria` e converte `preco_base` para `Decimal`. `processar_itens_e_divergencia` numera os itens, calcula `valor_itens` em `Decimal` e marca divergência acima de `0.01`. As funções retornam novos registros e não alteram as entradas.
 * **Contadores/resultados:** São retornados os contadores `emails_nulos`, `estados_padronizados`, `datas_convertidas`, `valores_convertidos` e `repetidos_descartados`; o processamento dos itens retorna também `valor_itens` e `divergente`.
-* **Validação:** `python -m pytest -q tests/test_transformacao.py` executou seis testes com sucesso, cobrindo normalização, preservação da entrada, deduplicação, numeração, cálculo e o limite de divergência.
-* **Escopo:** Essas funções ainda não foram conectadas ao `src/main.py`; o orquestrador atual executa somente a extração e a leitura do CSV.
+* **Validação:** `python -m pytest -q tests/test_transformacao.py` executou 16 testes com sucesso, cobrindo as funções A1/A2/A3 isoladas, as validações de texto obrigatório vazio e de UF com 2 letras, a conversão para `Decimal`, a normalização, a deduplicação, a numeração e o limite de divergência.
+* **Escopo:** As funções estão conectadas ao `src/main.py`, que chama `transformar_produtos`, `transformar_clientes` e `transformar_pedidos` antes de montar as tuplas para a carga.
 
 ### Relatório de qualidade cumulativo em CSV
 * **O que foi pedido:** Solicitei uma função para registrar as métricas de qualidade geradas na transformação em um arquivo CSV cumulativo (`relatorio_qualidade.csv`), adicionando um registro com timestamp a cada execução sem sobrescrever o histórico anterior.
@@ -144,7 +179,7 @@ Usei o Gemini como apoio na revisão, organização e formatação dos documento
 ### 3. Divergência entre tuplas de carga e esquema PostgreSQL
 * **Contexto e falha encontrada:** A IA informou inicialmente tuplas com menos campos do que o esquema exige: clientes sem `cidade` e `cadastro_em`, pedidos sem `status` e produtos usando `id` em vez de `produto_id`.
 * **Impacto:** Uma execução integrada poderia falhar em `NOT NULL`, em nomes de coluna ou ao inserir os registros em tabelas dependentes.
-* **Retrabalho realizado e validação:** Corrigi os `INSERT` em `src/carga.py` e a construção das tuplas em `src/main.py` para corresponder exatamente ao `database/schema.sql`. Validação final deve incluir contagens maiores que zero no PostgreSQL e execução bem-sucedida do fluxo principal.
+* **Retrabalho realizado e validação:** Corrigi os `INSERT` em `src/carga.py` e a construção das tuplas em `src/main.py` para corresponder exatamente ao `database/schema.sql`. Validei com a execução completa do fluxo: a carga retornou `clientes=1000`, `produtos=12`, `pedidos=5000` e `itens_pedido=12455`, todas maiores que zero, e a reconciliação confirmou `soma_valor_itens_origem=311228.75 soma_valor_itens_destino=311228.75 diferenca=0.00`.
 
 ### 4. Falha de autenticação externa no PostgreSQL
 * **Contexto e falha encontrada:** Ao executar o fluxo integrado pela porta `5432`, `psycopg` recebeu a senha correta do `.env`, mas o servidor PostgreSQL retornado pelo proxy do Docker retornou `password authentication failed for user "postgres"`.

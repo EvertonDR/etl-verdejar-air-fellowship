@@ -29,7 +29,7 @@ def extrair_rota_paginada(
         url = f"{url_rota}?page={page}&page_size={page_size}"
 
         try:
-            with urllib.request.urlopen(url) as resposta:
+            with urllib.request.urlopen(url, timeout=10) as resposta:
                 if resposta.status != 200:
                     print(f"Erro ao consultar {url}: status HTTP {resposta.status}.")
                     raise SystemExit(1)

@@ -1,3 +1,4 @@
+from decimal import Decimal
 from unittest.mock import MagicMock, patch
 
 from src.carga import (
@@ -37,7 +38,7 @@ def test_carregar_dados_idempotente_executa_transacao_e_insercoes_na_ordem():
     cursor = MagicMock()
     conn.cursor.return_value.__enter__.return_value = cursor
 
-    produtos = [(1, "Cafe", "bebidas", "10.50")]
+    produtos = [(1, "Cafe", "bebidas", Decimal("10.50"))]
     clientes = [
         (
             1,
@@ -49,9 +50,17 @@ def test_carregar_dados_idempotente_executa_transacao_e_insercoes_na_ordem():
         )
     ]
     pedidos = [
-        (10, 1, "2026-02-19", "entregue", "20.50", "20.50", False)
+        (
+            10,
+            1,
+            "2026-02-19",
+            "entregue",
+            Decimal("20.50"),
+            Decimal("20.50"),
+            False,
+        )
     ]
-    itens_pedido = [(10, 1, 1, 2, "10.25")]
+    itens_pedido = [(10, 1, 1, 2, Decimal("10.25"))]
 
     contagens = carregar_dados_idempotente(
         conn, produtos, clientes, pedidos, itens_pedido
@@ -82,24 +91,24 @@ def test_reconciliar_carga_retoma_soma_e_diferenca_quando_confere():
     conn = MagicMock()
     cursor = MagicMock()
     conn.cursor.return_value.__enter__.return_value = cursor
-    cursor.fetchone.return_value = (2, 30.50)
+    cursor.fetchone.return_value = (2, Decimal("30.50"))
 
-    resultado = reconciliar_carga(conn, 2, 30.50)
+    resultado = reconciliar_carga(conn, 2, Decimal("30.50"))
 
     cursor.execute.assert_called_once_with(
         "SELECT COUNT(*), COALESCE(SUM(valor_itens), 0) FROM pedidos;"
     )
-    assert resultado == (30.5, 0.0)
+    assert resultado == (Decimal("30.50"), Decimal("0.00"))
 
 
 def test_reconciliar_carga_levanta_value_error_na_contagem_divergente():
     conn = MagicMock()
     cursor = MagicMock()
     conn.cursor.return_value.__enter__.return_value = cursor
-    cursor.fetchone.return_value = (1, 10.0)
+    cursor.fetchone.return_value = (1, Decimal("10.00"))
 
     try:
-        reconciliar_carga(conn, 2, 10.0)
+        reconciliar_carga(conn, 2, Decimal("10.00"))
     except ValueError as erro:
         assert "contagem de pedidos" in str(erro)
     else:
@@ -110,10 +119,10 @@ def test_reconciliar_carga_levanta_value_error_na_soma_divergente():
     conn = MagicMock()
     cursor = MagicMock()
     conn.cursor.return_value.__enter__.return_value = cursor
-    cursor.fetchone.return_value = (2, 10.02)
+    cursor.fetchone.return_value = (2, Decimal("10.02"))
 
     try:
-        reconciliar_carga(conn, 2, 10.0)
+        reconciliar_carga(conn, 2, Decimal("10.00"))
     except ValueError as erro:
         assert "soma de valor_itens" in str(erro)
     else:

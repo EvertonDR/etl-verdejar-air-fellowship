@@ -1,6 +1,7 @@
 import csv
 import os
 from datetime import datetime
+from decimal import Decimal
 from pathlib import Path
 
 import psycopg
@@ -66,16 +67,17 @@ def carregar_dados_idempotente(
 def reconciliar_carga(
     conn: psycopg.Connection,
     qtd_pedidos_origem: int,
-    soma_valor_itens_origem: float,
-) -> tuple[float, float]:
+    soma_valor_itens_origem: Decimal,
+) -> tuple[Decimal, Decimal]:
     with conn.cursor() as cur:
         cur.execute(
             "SELECT COUNT(*), COALESCE(SUM(valor_itens), 0) FROM pedidos;"
         )
         qtd_pedidos_destino, soma_valor_itens_destino = cur.fetchone()
 
-    soma_destino = float(soma_valor_itens_destino)
-    diferenca = abs(soma_destino - soma_valor_itens_origem)
+    soma_destino = Decimal(str(soma_valor_itens_destino))
+    soma_origem = Decimal(str(soma_valor_itens_origem))
+    diferenca = abs(soma_destino - soma_origem)
 
     if qtd_pedidos_destino != qtd_pedidos_origem:
         raise ValueError(
@@ -83,10 +85,10 @@ def reconciliar_carga(
             f"origem={qtd_pedidos_origem}, destino={qtd_pedidos_destino}"
         )
 
-    if diferenca > 0.01:
+    if diferenca > Decimal("0.01"):
         raise ValueError(
             "Divergencia na soma de valor_itens: "
-            f"origem={soma_valor_itens_origem:.2f}, "
+            f"origem={soma_origem:.2f}, "
             f"destino={soma_destino:.2f}"
         )
 

@@ -30,13 +30,13 @@ def test_reconciliacao_contagem_e_soma():
     soma_origem = Decimal("0")
 
     for pedido in pedidos_limpos:
-        valor_total = Decimal(str(pedido["valor_total"]))
+        valor_total = pedido["valor_total"]
         _, valor_itens, _ = processar_itens_e_divergencia(
             int(pedido["id"]),
-            float(valor_total),
+            valor_total,
             pedido.get("itens", []),
         )
-        soma_origem += Decimal(str(valor_itens))
+        soma_origem += valor_itens
 
     load_dotenv()
     conn = obter_conexao_pg()

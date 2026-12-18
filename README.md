@@ -120,7 +120,7 @@ O repositorio conta com um workflow automatizado em `.github/workflows/ci.yml` v
 2. Aplica o DDL de `database/schema.sql`;
 3. Inicia a API local `api_verdejar.py` e aguarda sua prontidao via `/saude`;
 4. Executa a carga completa do ETL (`python -m src.main`);
-5. Executa a suite de 15 testes do `pytest` validando transformacoes, carga e reconciliacao.
+5. Executa a suite de 25 testes do `pytest` validando transformacoes, carga e reconciliacao.
 
 ## 4. Estrategia de Idempotencia e Reconciliacao
 
@@ -229,8 +229,8 @@ As duas execucoes consecutivas produziram os mesmos contadores, confirmando o co
 ### Pytest
 
 ```text
-...............                                                          [100%]
-15 passed in 0.45s
+.........................                                                  [100%]
+25 passed
 ```
 
 ## 6. Stretch (Opcional): Relatorio de Qualidade

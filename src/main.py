@@ -1,5 +1,6 @@
 import os
 import sys
+from decimal import Decimal
 
 from dotenv import load_dotenv
 
@@ -15,6 +16,7 @@ from src.transformacao import (
     processar_itens_e_divergencia,
     transformar_clientes,
     transformar_pedidos,
+    transformar_produtos,
 )
 
 
@@ -22,13 +24,13 @@ def _montar_tuplas(
     produtos: list[dict],
     clientes: list[dict],
     pedidos: list[dict],
-) -> tuple[list[tuple], list[tuple], list[tuple], list[tuple], int, float]:
+) -> tuple[list[tuple], list[tuple], list[tuple], list[tuple], int, Decimal]:
     produtos_tuplas = [
         (
             int(produto["produto_id"]),
-            produto["nome"].strip(),
-            produto["categoria"].strip(),
-            round(float(str(produto["preco_base"]).replace(",", ".")), 2),
+            produto["nome"],
+            produto["categoria"],
+            produto["preco_base"],
         )
         for produto in produtos
     ]
@@ -36,10 +38,10 @@ def _montar_tuplas(
     clientes_tuplas = [
         (
             int(cliente["id"]),
-            cliente["nome"].strip(),
+            cliente["nome"],
             cliente.get("email"),
-            cliente["cidade"].strip(),
-            cliente["estado"].strip().upper(),
+            cliente["cidade"],
+            cliente["estado"],
             cliente["cadastro_em"],
         )
         for cliente in clientes
@@ -48,11 +50,11 @@ def _montar_tuplas(
     pedidos_tuplas = []
     itens_tuplas = []
     qtd_divergentes = 0
-    soma_valor_itens = 0.0
+    soma_valor_itens = Decimal("0")
 
     for pedido in pedidos:
         pedido_id = int(pedido["id"])
-        valor_total = float(pedido["valor_total"])
+        valor_total = pedido["valor_total"]
         itens, valor_itens, divergente = processar_itens_e_divergencia(
             pedido_id,
             valor_total,
@@ -60,14 +62,14 @@ def _montar_tuplas(
         )
 
         qtd_divergentes += int(divergente)
-        soma_valor_itens = round(soma_valor_itens + valor_itens, 2)
+        soma_valor_itens += valor_itens
         pedidos_tuplas.append(
             (
                 pedido_id,
                 int(pedido["cliente_id"]),
                 pedido["data_pedido"],
-                pedido["status"].strip(),
-                round(valor_total, 2),
+                pedido["status"],
+                valor_total,
                 valor_itens,
                 divergente,
             )
@@ -109,6 +111,7 @@ def main() -> None:
     )
     produtos_brutos = ler_produtos_csv("data/produtos.csv")
 
+    produtos_limpos = transformar_produtos(produtos_brutos)
     clientes_limpos, cont_clientes = transformar_clientes(clientes_brutos)
     pedidos_limpos, cont_pedidos = transformar_pedidos(pedidos_brutos)
 
@@ -120,7 +123,7 @@ def main() -> None:
         qtd_divergentes,
         soma_valor_itens_origem,
     ) = _montar_tuplas(
-        produtos_brutos,
+        produtos_limpos,
         clientes_limpos,
         pedidos_limpos,
     )
