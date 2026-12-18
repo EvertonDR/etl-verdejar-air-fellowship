@@ -1,0 +1,95 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: verdejar
+          POSTGRES_USER: verdejar
+          POSTGRES_PASSWORD: verdejar-ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U verdejar -d verdejar"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      API_BASE_URL: http://127.0.0.1:8000
+      DB_HOST: 127.0.0.1
+      DB_PORT: "5432"
+      DB_NAME: verdejar
+      DB_USER: verdejar
+      DB_PASSWORD: verdejar-ci
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt
+
+      - name: Apply database schema
+        run: |
+          python - <<'PY'
+          import os
+          from pathlib import Path
+
+          import psycopg
+
+          schema = Path("database/schema.sql").read_text(encoding="utf-8")
+          with psycopg.connect(
+              host=os.environ["DB_HOST"],
+              port=os.environ["DB_PORT"],
+              dbname=os.environ["DB_NAME"],
+              user=os.environ["DB_USER"],
+              password=os.environ["DB_PASSWORD"],
+          ) as conn:
+              for statement in schema.split(";"):
+                  if statement.strip():
+                      conn.execute(statement)
+          PY
+
+      - name: Start API and load ETL data
+        run: |
+          python api/api_verdejar.py --dados data > "$RUNNER_TEMP/api.log" 2>&1 &
+          api_pid=$!
+          trap 'kill "$api_pid" 2>/dev/null || true; wait "$api_pid" 2>/dev/null || true' EXIT
+
+          for attempt in $(seq 1 30); do
+            if curl --silent --fail http://127.0.0.1:8000/saude >/dev/null; then
+              break
+            fi
+            if ! kill -0 "$api_pid" 2>/dev/null; then
+              cat "$RUNNER_TEMP/api.log"
+              exit 1
+            fi
+            sleep 1
+          done
+
+          if ! curl --silent --fail http://127.0.0.1:8000/saude >/dev/null; then
+            cat "$RUNNER_TEMP/api.log"
+            exit 1
+          fi
+
+          python -m src.main
+
+      - name: Run tests
+        run: python -m pytest -q
